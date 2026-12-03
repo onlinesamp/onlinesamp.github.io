@@ -47,135 +47,165 @@ button:disabled{opacity:.5}
 <div id="stage"><div id="cross"></div></div>
 <footer>
 <div id="msg">برای شروع، دوربین و حسگر را فعال کن.</div>
-<div class="actions"><button id="motion">فعال‌سازی حسگر</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="fire" class="fire" hidden>● شلیک</button><button id="stop" hidden>توقف</button></div>
+<div class="actions"><button id="motion">فعال‌سازی حسگر</button><button id="calibrate" disabled>کالیبره مجدد</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="fire" class="fire" hidden>● شلیک</button><button id="stop" hidden>توقف</button></div><div class="actions" id="settings" hidden><label style="font-size:11px">حساسیت <input id="sensitivity" type="range" min="3" max="22" value="9"></label><label style="font-size:11px">دقت شلیک <input id="tolerance" type="range" min="5" max="16" value="10"></label></div>
 </footer>
 <div id="panel"><div class="card"><h1>RJF8 · MOTION TAG</h1><p id="intro">برای اجرای بازی، دسترسی دوربین را تأیید کن. سپس حسگر حرکتی گوشی را فعال کن. هدف‌ها در جهت‌های مختلف اطراف تو قرار می‌گیرند.</p><button class="primary" id="connect">اتصال دوربین</button></div></div>
 <script>
 (()=> {
 'use strict';
-const $=id=>document.getElementById(id);
-const video=$('cam'),stage=$('stage');
-let stream=null,gyro=false,playing=false,sensorSeen=false;
-let rawHeading=0,baseHeading=0,rawPitch=0,basePitch=0;
-let viewYaw=0,viewPitch=0,targetYaw=0,targetPitch=0;
-let score=0,seconds=0,nextId=0,targets=[];
-let spawnTimer=0,clockTimer=0,lifeTimer=0,raf=0;
-const wrap=a=>((a+540)%360)-180;
+const $=id=>document.getElementById(id), video=$('cam'),stage=$('stage');
+let stream=null,playing=false,permissionGranted=false,sensorFresh=false,sensorReady=false;
+let gyroEnabled=false,orientationMode='none',lastSensorAt=0,lastHeading=null,lastPitch=null;
+let baseHeading=0,basePitch=0,targetYaw=0,targetPitch=0,viewYaw=0,viewPitch=0;
+let score=0,seconds=0,nextId=0,targets=[],spawnTimer=0,clockTimer=0,lifeTimer=0,raf=0,watchdog=0;
+let sensitivity=.09,tolerance=10,screenAngle=0;
+const wrap=a=>((a%360)+540)%360-180;
 const lerpAngle=(a,b,t)=>wrap(a+wrap(b-a)*t);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function msg(t){$('msg').textContent=t}
-function updateSensorLabel(){ $('sensor').textContent=gyro?'GYRO':(sensorSeen?'TOUCH':'WAIT'); }
+function label(t){$('sensor').textContent=t}
+function screenDeg(){return (screen.orientation&&Number.isFinite(screen.orientation.angle)?screen.orientation.angle:(Number.isFinite(window.orientation)?window.orientation:0)+360)%360}
+function stopTracks(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null}
 async function camera(){
+ $('connect').disabled=true;
  try{
-  if(!navigator.mediaDevices?.getUserMedia)throw Error('مرورگر باید از دوربین در صفحه HTTPS پشتیبانی کند.');
-  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
-  video.srcObject=stream;await video.play();
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('دوربین فقط در مرورگر امن HTTPS پشتیبانی می‌شود.');
+  const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+  stream=s;video.srcObject=s;
+  await video.play();
   $('panel').style.display='none';$('start').disabled=false;
-  msg('دوربین آماده است. حالا حسگر را فعال کن.');
- }catch(e){$('intro').textContent='اتصال دوربین ناموفق بود: '+(e.message||e.name)+'. مجوز دوربین سایت را بررسی کن.'}
+  msg('دوربین متصل است. اکنون حسگر را فعال کن.');
+  s.getVideoTracks()[0].addEventListener('ended',()=>{stopGame();$('start').disabled=true;msg('اتصال دوربین قطع شد؛ دوباره متصل شو.');$('panel').style.display='grid';$('connect').disabled=false});
+ }catch(e){stopTracks();$('intro').textContent='خطای دوربین: '+(e.message||e.name)+'. مجوز دوربین و HTTPS را بررسی کن.';$('connect').disabled=false}
 }
 $('connect').addEventListener('click',camera);
-function orientation(e){
- if(e.alpha==null)return;
- sensorSeen=true;
- const heading=(typeof e.webkitCompassHeading==='number')?e.webkitCompassHeading:wrap(360-e.alpha);
- const p=(typeof e.beta==='number')?e.beta-90:0;
- if(!orientation.ready){
-  rawHeading=heading;baseHeading=heading;rawPitch=p;basePitch=p;
-  viewYaw=targetYaw=0;viewPitch=targetPitch=0;orientation.ready=true;
+function eventAngles(e){
+ if(e.alpha===null||e.beta===null||e.gamma===null)return null;
+ const a=screenDeg(),rad=a*Math.PI/180;
+ let pitch=e.beta*Math.cos(rad)-e.gamma*Math.sin(rad);
+ pitch=clamp(pitch,-90,90);
+ let heading;
+ if(typeof e.webkitCompassHeading==='number'&&Number.isFinite(e.webkitCompassHeading)){
+  heading=wrap(e.webkitCompassHeading-a);
  }else{
-  rawHeading=heading;rawPitch=p;
-  targetYaw=wrap(rawHeading-baseHeading);
-  targetPitch=Math.max(-65,Math.min(65,rawPitch-basePitch));
+  heading=wrap(360-e.alpha-a);
  }
- updateSensorLabel();
+ return {heading,pitch,absolute:e.absolute===true||e.type==='deviceorientationabsolute'};
 }
-orientation.ready=false;
-$('motion').addEventListener('click',async()=>{
+function onOrientation(e){
+ const v=eventAngles(e);if(!v)return;
+ const now=performance.now();
+ if(lastHeading!==null){
+  const jump=Math.abs(wrap(v.heading-lastHeading));
+  if(jump>85&&now-lastSensorAt<180)return;
+ }
+ if(lastHeading===null){lastHeading=v.heading;lastPitch=v.pitch}
+ else{
+  lastHeading=lerpAngle(lastHeading,v.heading,.28);
+  lastPitch+=(v.pitch-lastPitch)*.28;
+ }
+ lastSensorAt=now;sensorFresh=true;
+ if(!sensorReady){sensorReady=true;label(v.absolute?'ABS':'REL');$('calibrate').disabled=false}
+ const dy=wrap(lastHeading-baseHeading);
+ const dp=clamp(lastPitch-basePitch,-80,80);
+ targetYaw=dy;targetPitch=dp;
+ if(orientationMode==='none')orientationMode=v.absolute?'absolute':'relative';
+}
+async function enableMotion(){
  try{
-  if(!('DeviceOrientationEvent'in window))throw Error('حسگر جهت‌یابی در این مرورگر پشتیبانی نمی‌شود.');
+  if(!('DeviceOrientationEvent'in window))throw Error('این مرورگر حسگر جهت‌یابی را پشتیبانی نمی‌کند.');
   if(typeof DeviceOrientationEvent.requestPermission==='function'){
-   const permission=await DeviceOrientationEvent.requestPermission();
-   if(permission!=='granted')throw Error('مجوز حسگر داده نشد.');
+   const p=await DeviceOrientationEvent.requestPermission();
+   if(p!=='granted')throw Error('مجوز حسگر رد شد.');
   }
-  window.removeEventListener('deviceorientation',orientation,true);
-  window.addEventListener('deviceorientation',orientation,true);
-  gyro=true;updateSensorLabel();
-  msg('حسگر فعال شد. جهت فعلی مبنای بازی است؛ گوشی را آرام بچرخان.');
- }catch(e){gyro=false;updateSensorLabel();msg((e.message||'حسگر در دسترس نیست.')+' می‌توانی هدف‌ها را با لمس هم ثبت کنی.')}
-});
+  permissionGranted=true;
+  window.removeEventListener('deviceorientation',onOrientation,true);
+  window.removeEventListener('deviceorientationabsolute',onOrientation,true);
+  window.addEventListener('deviceorientation',onOrientation,true);
+  window.addEventListener('deviceorientationabsolute',onOrientation,true);
+  screenAngle=screenDeg();
+  gyroEnabled=true;label('WAIT');msg('منتظر داده حسگر هستم؛ گوشی را آرام حرکت بده.');
+  $('motion').textContent='حسگر فعال است';
+  clearInterval(watchdog);
+  watchdog=setInterval(()=>{
+   const fresh=performance.now()-lastSensorAt<1800;
+   if(!fresh){sensorFresh=false;label('LOST');if(playing)msg('داده حسگر قطع شده؛ مجوز و وضعیت حسگر را بررسی کن.')}
+   else if(sensorFresh)label(orientationMode==='absolute'?'ABS':'REL');
+  },500);
+ }catch(e){gyroEnabled=false;label('TOUCH');msg((e.message||'حسگر فعال نشد.')+'؛ کنترل لمسی همچنان قابل استفاده است.')}
+}
+$('motion').addEventListener('click',enableMotion);
+function calibrate(){
+ if(!sensorReady||!sensorFresh){msg('هنوز داده معتبر حسگر دریافت نشده است.');return}
+ baseHeading=lastHeading;basePitch=lastPitch;
+ targetYaw=viewYaw=0;targetPitch=viewPitch=0;
+ msg('کالیبراسیون انجام شد؛ جهت فعلی روبه‌روی بازی است.');
+}
+$('calibrate').addEventListener('click',calibrate);
+$('sensitivity').addEventListener('input',e=>sensitivity=Number(e.target.value)/100);
+$('tolerance').addEventListener('input',e=>tolerance=Number(e.target.value));
+function scoreHit(t){
+ if(!playing||!targets.includes(t))return;
+ targets=targets.filter(x=>x!==t);t.el.remove();score++;
+ $('score').textContent=String(score).padStart(2,'0');msg('هدف ثبت شد! +۱ امتیاز');
+}
 function makeTarget(){
  if(!playing||targets.length>=6)return;
- const el=document.createElement('button');
- el.type='button';el.className='target';el.setAttribute('aria-label','ثبت هدف');
- const t={id:++nextId,bearing:Math.random()*360-180,elevation:Math.random()*70-35,born:Date.now(),el};
- el.addEventListener('pointerdown',ev=>{
-  ev.preventDefault();ev.stopPropagation();
-  if(!playing||!targets.includes(t))return;
-  targets=targets.filter(x=>x!==t);el.remove();
-  score++;$('score').textContent=String(score).padStart(2,'0');
-  msg('هدف ثبت شد! +۱ امتیاز');
- });
+ const el=document.createElement('button');el.type='button';el.className='target';el.setAttribute('aria-label','ثبت هدف');
+ const t={id:++nextId,bearing:Math.random()*360-180,elevation:Math.random()*64-32,born:Date.now(),el};
+ el.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();scoreHit(t)});
  stage.appendChild(el);targets.push(t);
 }
 function updateTargets(){
  for(const t of targets){
   const dx=wrap(t.bearing-viewYaw),dy=t.elevation-viewPitch;
-  const visible=Math.abs(dx)<=48&&Math.abs(dy)<=34;
+  const visible=Math.abs(dx)<=58&&Math.abs(dy)<=42;
   t.el.hidden=!visible;
   if(visible){
-   const x=50+(dx/48)*46,y=50-(dy/34)*43;
-   t.el.style.left=x.toFixed(2)+'%';
-   t.el.style.top=y.toFixed(2)+'%';
+   const x=50+(dx/58)*46,y=50-(dy/42)*42;
+   t.el.style.left=x.toFixed(2)+'%';t.el.style.top=y.toFixed(2)+'%';
   }
  }
 }
 function frame(){
  if(!playing)return;
- if(gyro){
-  viewYaw=lerpAngle(viewYaw,targetYaw,.09);
-  viewPitch+=(targetPitch-viewPitch)*.08;
+ if(gyroEnabled&&sensorFresh){
+  viewYaw=lerpAngle(viewYaw,targetYaw,sensitivity);
+  viewPitch+=(targetPitch-viewPitch)*sensitivity;
  }
- updateTargets();
- raf=requestAnimationFrame(frame);
+ updateTargets();raf=requestAnimationFrame(frame);
 }
 function stopGame(){
- playing=false;clearInterval(spawnTimer);clearInterval(clockTimer);clearInterval(lifeTimer);
- cancelAnimationFrame(raf);raf=0;
- for(const t of targets)t.el.remove();
- targets=[];
+ playing=false;clearInterval(spawnTimer);clearInterval(clockTimer);clearInterval(lifeTimer);cancelAnimationFrame(raf);raf=0;
+ targets.forEach(t=>t.el.remove());targets=[];
  $('start').hidden=false;$('stop').hidden=true;$('fire').hidden=true;
- msg('بازی متوقف شد. امتیاز نهایی: '+score);
+ $('settings').hidden=true;
 }
 $('start').addEventListener('click',()=>{
- if(!stream)return;
- stopGame();score=0;seconds=0;
- $('score').textContent='00';$('time').textContent='0s';
- if(gyro&&orientation.ready){baseHeading=rawHeading;basePitch=rawPitch;targetYaw=viewYaw=0;targetPitch=viewPitch=0;}
- playing=true;$('start').hidden=true;$('stop').hidden=false;$('fire').hidden=false;
- msg('هدف‌ها در جای ثابتِ فضای ۳۶۰ درجه قرار می‌گیرند؛ گوشی را بچرخان و لمسشان کن.');
- makeTarget();
- spawnTimer=setInterval(makeTarget,1900);
+ if(!stream||!stream.active)return;
+ stopGame();score=0;seconds=0;$('score').textContent='00';$('time').textContent='0s';
+ if(sensorFresh)calibrate();
+ playing=true;$('start').hidden=true;$('stop').hidden=false;$('fire').hidden=false;$('settings').hidden=false;
+ msg('هدف‌ها در مختصات ثابت ۳۶۰ درجه‌اند. بچرخ و با نشانه‌گیر هدف بگیر.');
+ // One target begins near the current view; the rest populate the full sphere.
+ const near={id:++nextId,bearing:wrap(viewYaw+(Math.random()*34-17)),elevation:clamp(viewPitch+(Math.random()*22-11),-32,32),born:Date.now(),el:document.createElement('button')};
+ near.el.type='button';near.el.className='target';near.el.setAttribute('aria-label','ثبت هدف');near.el.addEventListener('pointerdown',e=>{e.preventDefault();scoreHit(near)});stage.appendChild(near.el);targets.push(near);
+ for(let i=0;i<3;i++)makeTarget();
+ spawnTimer=setInterval(makeTarget,2100);
  clockTimer=setInterval(()=>{$('time').textContent=(++seconds)+'s'},1000);
- lifeTimer=setInterval(()=>{
-  const now=Date.now(),expired=targets.filter(t=>now-t.born>22000);
-  for(const t of expired)t.el.remove();
-  targets=targets.filter(t=>now-t.born<=22000);
- },1000);
+ lifeTimer=setInterval(()=>{const now=Date.now();const gone=targets.filter(t=>now-t.born>26000);gone.forEach(t=>t.el.remove());targets=targets.filter(t=>now-t.born<=26000)},1000);
  raf=requestAnimationFrame(frame);
 });
 $('fire').addEventListener('click',()=>{
  if(!playing)return;
  let best=null,bestD=Infinity;
- for(const t of targets){const dx=wrap(t.bearing-viewYaw),dy=t.elevation-viewPitch,d=Math.hypot(dx,dy);if(Math.abs(dx)<=7&&Math.abs(dy)<=7&&d<bestD){best=t;bestD=d;}}
- if(best){best.el.remove();targets=targets.filter(t=>t!==best);score++;$('score').textContent=String(score).padStart(2,'0');msg('هدف ثبت شد! +۱ امتیاز');}
- else msg('هدف زیر نشانه‌گیر نیست؛ زاویه گوشی را تنظیم کن.');
+ for(const t of targets){const dx=wrap(t.bearing-viewYaw),dy=t.elevation-viewPitch,d=Math.hypot(dx,dy);if(Math.abs(dx)<=tolerance&&Math.abs(dy)<=tolerance&&d<bestD){best=t;bestD=d}}
+ if(best)scoreHit(best);else msg('هدف داخل محدوده نشانه‌گیر نیست.');
 });
 $('stop').addEventListener('click',stopGame);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)stopGame()});
-window.addEventListener('pagehide',()=>{
- stopGame();
- if(stream)stream.getTracks().forEach(track=>track.stop());
-});
+window.addEventListener('orientationchange',()=>{screenAngle=screenDeg();msg('جهت صفحه تغییر کرد؛ اگر نشانه‌گیر جابه‌جا شد، کالیبره مجدد را بزن.')});
+window.addEventListener('pagehide',()=>{stopGame();clearInterval(watchdog);stopTracks()});
 })();
 </script>
 </body>
