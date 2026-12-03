@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07111d"><title>RJF8 Motion Tag</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07111d;color:#effaff;font-family:Tahoma,Arial,sans-serif}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:radial-gradient(circle,#173b55,#07111d)}
+.shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#03101dc9,#03101d18 35%,#03101d25 65%,#03101de8)}
+header{position:absolute;z-index:5;top:env(safe-area-inset-top,0);left:0;right:0;padding:16px;display:flex;justify-content:space-between;font-size:12px;letter-spacing:2px;font-weight:bold}
+header span{color:#42d9ee}.hud{position:absolute;z-index:5;top:68px;left:12px;right:12px;display:flex;justify-content:center;gap:8px;direction:ltr}
+.hud div{min-width:78px;text-align:center;padding:8px;background:#071827c9;border:1px solid #8cc4d044;border-radius:9px;backdrop-filter:blur(10px)}
+small{display:block;color:#9eb8c9;font-size:9px;letter-spacing:1px}.hud b{font-size:17px}
+#compass{position:absolute;z-index:5;top:122px;left:50%;transform:translateX(-50%);padding:5px 16px;border:1px solid #8cc4d044;border-radius:20px;background:#071827c9;font-size:10px}
+#stage{position:absolute;z-index:2;inset:0;touch-action:none}
+.target{position:absolute;width:42px;height:42px;transform:translate(-50%,-50%);border-radius:50%;border:2px solid #a9f6ff;background:radial-gradient(circle,#fff 0 9%,#7cefff 20%,#1685ff 66%,#0751a8);box-shadow:0 0 16px #4bdcff,0 0 36px #158dff;cursor:pointer;touch-action:manipulation}
+.target:after{content:"";position:absolute;inset:-9px;border:1px solid #75e5ff99;border-radius:50%;animation:pulse 1.15s infinite}
+#cross{position:absolute;left:50%;top:50%;width:48px;height:48px;transform:translate(-50%,-50%);border:2px solid #7beaff;border-radius:50%;pointer-events:none;box-shadow:0 0 16px #42d9ff}
+#cross:before,#cross:after{content:"";position:absolute;background:#7beaff}#cross:before{width:2px;height:66px;left:21px;top:-11px}#cross:after{height:2px;width:66px;top:21px;left:-11px}
+footer{position:absolute;z-index:6;bottom:calc(14px + env(safe-area-inset-bottom,0));left:12px;right:12px;display:grid;justify-items:center;gap:12px}
+#msg{padding:10px 14px;border:1px solid #82c9dc55;background:#061725dd;border-radius:9px;font-size:12px;text-align:center;max-width:95%}
+.actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{border:1px solid #42d9ee;background:#0b2838;color:#effaff;padding:13px 20px;border-radius:10px;font-size:14px;font-weight:bold;cursor:pointer}
+button.primary{background:#087f9b;border-color:#65edff}button:disabled{opacity:.5}
+#panel{position:absolute;z-index:10;inset:0;background:#030b15df;display:grid;place-items:center;padding:22px}
+.card{max-width:400px;width:100%;padding:25px;text-align:center;background:#0b1a29;border:1px solid #3c667d;border-radius:16px}
+.card h1{font-size:22px}.card p{font-size:13px;line-height:2;color:#bfd3df}
+@keyframes pulse{50%{transform:scale(1.38);opacity:.2}}
+</style></head>
+<body>
+<video id="cam" autoplay muted playsinline></video><div class="shade"></div>
+<header><div>RJF8 <span>WEBVERSE</span></div><div>MOTION TAG · 360°</div></header>
+<section class="hud"><div><small>SCORE</small><b id="score">00</b></div><div><small>TIME</small><b id="time">0s</b></div><div><small>SENSOR</small><b id="sensor">WAIT</b></div></section>
+<div id="compass">GYRO 360°</div><div id="stage"><div id="cross"></div></div>
+<footer><div id="msg">برای شروع، دوربین و حسگر را فعال کن.</div><div class="actions"><button id="motion">فعال‌سازی حسگر</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="stop" hidden>توقف</button></div></footer>
+<div id="panel"><div class="card"><h1>RJF8 · MOTION TAG</h1><p id="intro">برای اجرای بازی، دسترسی دوربین را تأیید کن. سپس حسگر حرکتی گوشی را فعال کن. هدف‌ها در جهت‌های مختلف اطراف تو ظاهر می‌شوند.</p><button class="primary" id="connect">اتصال دوربین</button></div></div>
+<script>
+(()=>{const $=id=>document.getElementById(id),video=$('cam'),stage=$('stage');let stream=null,gyro=false,playing=false,origin=null,yaw=0,pitch=0,score=0,seconds=0,targets=[],id=0,spawn=null,tick=null,cleanup=null;
+const wrap=a=>((a+540)%360)-180;
+function msg(t){$('msg').textContent=t}
+async function camera(){try{if(!navigator.mediaDevices?.getUserMedia)throw Error('این مرورگر دوربین را پشتیبانی نمی‌کند؛ صفحه باید HTTPS باشد.');stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'}}});video.srcObject=stream;await video.play();$('panel').style.display='none';$('start').disabled=false;msg('دوربین آماده است. حسگر را فعال کن و شروع کن.')}catch(e){$('intro').textContent='اتصال دوربین ناموفق بود: '+(e.message||e.name)+'. مجوز دوربین سایت را بررسی کن.'}}
+$('connect').onclick=camera;
+function orientation(e){if(e.alpha==null||e.beta==null)return;const raw={yaw:e.alpha,pitch:e.beta-90};if(!origin){origin=raw;yaw=0;pitch=0;return}yaw=wrap(raw.yaw-origin.yaw);pitch=Math.max(-75,Math.min(75,raw.pitch-origin.pitch));}
+$('motion').onclick=async()=>{try{if(!('DeviceOrientationEvent'in window))throw Error();if(typeof DeviceOrientationEvent.requestPermission==='function'&&await DeviceOrientationEvent.requestPermission()!=='granted')throw Error();window.addEventListener('deviceorientation',orientation,true);gyro=true;$('sensor').textContent='GYRO';msg('حسگر روشن شد. با چرخاندن گوشی اطراف را جست‌وجو کن.')}catch{$('sensor').textContent='TOUCH';msg('حسگر در دسترس نیست؛ در این مرورگر هدف‌ها با لمس ثبت می‌شوند.');gyro=false}};
+function render(){stage.querySelectorAll('.target').forEach(n=>n.remove());for(const t of targets){const dx=wrap(t.yaw-yaw),dy=t.pitch-pitch;if(Math.abs(dx)>48||Math.abs(dy)>34)continue;const b=document.createElement('button');b.className='target';b.style.left=(50+dx/48*50)+'%';b.style.top=(50-dy/34*50)+'%';b.setAttribute('aria-label','ثبت هدف');b.onclick=e=>{e.stopPropagation();if(!playing)return;targets=targets.filter(x=>x.id!==t.id);score++;$('score').textContent=String(score).padStart(2,'0');msg('هدف ثبت شد! +۱ امتیاز');render()};stage.appendChild(b)}}
+function spawnTarget(){if(!playing)return;targets.push({id:++id,yaw:wrap(-180+Math.random()*360),pitch:-32+Math.random()*64,born:Date.now()});render()}
+$('start').onclick=()=>{if(!stream)return;clearInterval(spawn);clearInterval(tick);clearInterval(cleanup);targets=[];score=0;seconds=0;origin=null;playing=true;$('score').textContent='00';$('time').textContent='0s';$('start').hidden=true;$('stop').hidden=false;msg('هدف‌ها اطراف تو ظاهر می‌شوند؛ گوشی را بچرخان و لمسشان کن.');spawnTarget();spawn=setInterval(spawnTarget,1600);tick=setInterval(()=>{$('time').textContent=(++seconds)+'s'},1000);cleanup=setInterval(()=>{targets=targets.filter(t=>Date.now()-t.born<18000);render()},700)};
+$('stop').onclick=()=>{playing=false;clearInterval(spawn);clearInterval(tick);clearInterval(cleanup);targets=[];render();$('start').hidden=false;$('stop').hidden=true;msg('بازی متوقف شد.')};
+window.addEventListener('pagehide',()=>{if(stream)stream.getTracks().forEach(t=>t.stop())});
+})();
+</script></body></html>
