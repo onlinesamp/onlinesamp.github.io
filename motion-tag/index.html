@@ -174,8 +174,8 @@ function updateTargets(){
 function frame(){
  if(!playing)return;
  if(gyroEnabled&&sensorFresh){
-  viewYaw=lerpAngle(viewYaw,targetYaw,sensitivity);
-  viewPitch+=(targetPitch-viewPitch)*sensitivity;
+  viewYaw=targetYaw;
+  viewPitch=targetPitch;
  }
  updateTargets();raf=requestAnimationFrame(frame);
 }
