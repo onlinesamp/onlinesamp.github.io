@@ -28,6 +28,7 @@ small{display:block;color:#9eb8c9;font-size:9px;letter-spacing:1px}
 footer{position:absolute;z-index:6;bottom:calc(14px + env(safe-area-inset-bottom,0px));left:12px;right:12px;display:grid;justify-items:center;gap:12px}
 #msg{padding:10px 14px;border:1px solid #82c9dc55;background:#061725dd;border-radius:9px;font-size:12px;text-align:center;max-width:95%;line-height:1.7}
 .actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button.fire{background:linear-gradient(180deg,#b73548,#741b32);border:1px solid #ff8b9b;min-width:118px;box-shadow:0 0 18px #e63c5844}button.fire:active{transform:scale(.96)}
 button{border:1px solid #42d9ee;background:#0b2838;color:#effaff;padding:13px 20px;border-radius:10px;font-size:14px;font-weight:bold;cursor:pointer}
 button.primary{background:#087f9b;border-color:#65edff}
 button:disabled{opacity:.5}
@@ -46,7 +47,7 @@ button:disabled{opacity:.5}
 <div id="stage"><div id="cross"></div></div>
 <footer>
 <div id="msg">برای شروع، دوربین و حسگر را فعال کن.</div>
-<div class="actions"><button id="motion">فعال‌سازی حسگر</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="stop" hidden>توقف</button></div>
+<div class="actions"><button id="motion">فعال‌سازی حسگر</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="fire" class="fire" hidden>● شلیک</button><button id="stop" hidden>توقف</button></div>
 </footer>
 <div id="panel"><div class="card"><h1>RJF8 · MOTION TAG</h1><p id="intro">برای اجرای بازی، دسترسی دوربین را تأیید کن. سپس حسگر حرکتی گوشی را فعال کن. هدف‌ها در جهت‌های مختلف اطراف تو قرار می‌گیرند.</p><button class="primary" id="connect">اتصال دوربین</button></div></div>
 <script>
@@ -106,7 +107,7 @@ function makeTarget(){
  if(!playing||targets.length>=6)return;
  const el=document.createElement('button');
  el.type='button';el.className='target';el.setAttribute('aria-label','ثبت هدف');
- const t={id:++nextId,bearing:wrap(viewYaw+(Math.random()*110-55)),elevation:Math.max(-30,Math.min(30,viewPitch+(Math.random()*48-24))),born:Date.now(),el};
+ const t={id:++nextId,bearing:Math.random()*360-180,elevation:Math.random()*70-35,born:Date.now(),el};
  el.addEventListener('pointerdown',ev=>{
   ev.preventDefault();ev.stopPropagation();
   if(!playing||!targets.includes(t))return;
@@ -131,8 +132,8 @@ function updateTargets(){
 function frame(){
  if(!playing)return;
  if(gyro){
-  viewYaw=lerpAngle(viewYaw,targetYaw,.22);
-  viewPitch+=(targetPitch-viewPitch)*.18;
+  viewYaw=lerpAngle(viewYaw,targetYaw,.09);
+  viewPitch+=(targetPitch-viewPitch)*.08;
  }
  updateTargets();
  raf=requestAnimationFrame(frame);
@@ -142,7 +143,7 @@ function stopGame(){
  cancelAnimationFrame(raf);raf=0;
  for(const t of targets)t.el.remove();
  targets=[];
- $('start').hidden=false;$('stop').hidden=true;
+ $('start').hidden=false;$('stop').hidden=true;$('fire').hidden=true;
  msg('بازی متوقف شد. امتیاز نهایی: '+score);
 }
 $('start').addEventListener('click',()=>{
@@ -150,7 +151,7 @@ $('start').addEventListener('click',()=>{
  stopGame();score=0;seconds=0;
  $('score').textContent='00';$('time').textContent='0s';
  if(gyro&&orientation.ready){baseHeading=rawHeading;basePitch=rawPitch;targetYaw=viewYaw=0;targetPitch=viewPitch=0;}
- playing=true;$('start').hidden=true;$('stop').hidden=false;
+ playing=true;$('start').hidden=true;$('stop').hidden=false;$('fire').hidden=false;
  msg('هدف‌ها در جای ثابتِ فضای ۳۶۰ درجه قرار می‌گیرند؛ گوشی را بچرخان و لمسشان کن.');
  makeTarget();
  spawnTimer=setInterval(makeTarget,1900);
@@ -161,6 +162,13 @@ $('start').addEventListener('click',()=>{
   targets=targets.filter(t=>now-t.born<=22000);
  },1000);
  raf=requestAnimationFrame(frame);
+});
+$('fire').addEventListener('click',()=>{
+ if(!playing)return;
+ let best=null,bestD=Infinity;
+ for(const t of targets){const dx=wrap(t.bearing-viewYaw),dy=t.elevation-viewPitch,d=Math.hypot(dx,dy);if(Math.abs(dx)<=7&&Math.abs(dy)<=7&&d<bestD){best=t;bestD=d;}}
+ if(best){best.el.remove();targets=targets.filter(t=>t!==best);score++;$('score').textContent=String(score).padStart(2,'0');msg('هدف ثبت شد! +۱ امتیاز');}
+ else msg('هدف زیر نشانه‌گیر نیست؛ زاویه گوشی را تنظیم کن.');
 });
 $('stop').addEventListener('click',stopGame);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)stopGame()});
