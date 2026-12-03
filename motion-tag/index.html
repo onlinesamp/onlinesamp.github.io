@@ -47,7 +47,7 @@ button:disabled{opacity:.5}
 <div id="stage"><div id="cross"></div></div>
 <footer>
 <div id="msg">برای شروع، دوربین و حسگر را فعال کن.</div>
-<div class="actions"><button id="motion">فعال‌سازی حسگر</button><button id="calibrate" disabled>کالیبره مجدد</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="fire" class="fire" hidden>● شلیک</button><button id="stop" hidden>توقف</button></div><div class="actions" id="settings" hidden><label style="font-size:11px">حساسیت <input id="sensitivity" type="range" min="3" max="22" value="9"></label><label style="font-size:11px">دقت شلیک <input id="tolerance" type="range" min="5" max="16" value="10"></label></div>
+<div class="actions"><button id="motion">فعال‌سازی حسگر</button><button id="calibrate" disabled>کالیبره مجدد</button><button class="primary" id="start" disabled>شروع جست‌وجو</button><button id="fire" class="fire" hidden>● شلیک</button><button id="stop" hidden>توقف</button></div><div class="actions" id="settings" hidden><label style="font-size:11px">حساسیت <input id="sensitivity" type="range" min="3" max="35" value="16"></label><label style="font-size:11px">دقت شلیک <input id="tolerance" type="range" min="5" max="16" value="10"></label></div>
 </footer>
 <div id="panel"><div class="card"><h1>RJF8 · MOTION TAG</h1><p id="intro">برای اجرای بازی، دسترسی دوربین را تأیید کن. سپس حسگر حرکتی گوشی را فعال کن. هدف‌ها در جهت‌های مختلف اطراف تو قرار می‌گیرند.</p><button class="primary" id="connect">اتصال دوربین</button></div></div>
 <script>
@@ -55,10 +55,10 @@ button:disabled{opacity:.5}
 'use strict';
 const $=id=>document.getElementById(id), video=$('cam'),stage=$('stage');
 let stream=null,playing=false,permissionGranted=false,sensorFresh=false,sensorReady=false;
-let gyroEnabled=false,orientationMode='none',lastSensorAt=0,lastHeading=null,lastPitch=null;
+let gyroEnabled=false,orientationMode='none',sensorPriority=0,lastSensorAt=0,lastHeading=null,lastPitch=null;
 let baseHeading=0,basePitch=0,targetYaw=0,targetPitch=0,viewYaw=0,viewPitch=0;
 let score=0,seconds=0,nextId=0,targets=[],spawnTimer=0,clockTimer=0,lifeTimer=0,raf=0,watchdog=0;
-let sensitivity=.09,tolerance=10,screenAngle=0;
+let sensitivity=.16,tolerance=10,screenAngle=0;
 const wrap=a=>((a%360)+540)%360-180;
 const lerpAngle=(a,b,t)=>wrap(a+wrap(b-a)*t);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -94,6 +94,9 @@ function eventAngles(e){
 }
 function onOrientation(e){
  const v=eventAngles(e);if(!v)return;
+ const priority=v.absolute?2:1;
+ if(priority<sensorPriority)return;
+ if(priority>sensorPriority){sensorPriority=priority;lastHeading=null;lastPitch=null;orientationMode='absolute';}
  const now=performance.now();
  if(lastHeading!==null){
   const jump=Math.abs(wrap(v.heading-lastHeading));
@@ -101,8 +104,8 @@ function onOrientation(e){
  }
  if(lastHeading===null){lastHeading=v.heading;lastPitch=v.pitch}
  else{
-  lastHeading=lerpAngle(lastHeading,v.heading,.28);
-  lastPitch+=(v.pitch-lastPitch)*.28;
+  lastHeading=lerpAngle(lastHeading,v.heading,.48);
+  lastPitch+=(v.pitch-lastPitch)*.48;
  }
  lastSensorAt=now;sensorFresh=true;
  if(!sensorReady){sensorReady=true;baseHeading=lastHeading;basePitch=lastPitch;targetYaw=viewYaw=0;targetPitch=viewPitch=0;label(v.absolute?'ABS':'REL');$('calibrate').disabled=false;msg('حسگر داده معتبر فرستاد و کالیبره شد.');}
@@ -121,6 +124,7 @@ async function enableMotion(){
   permissionGranted=true;
   window.removeEventListener('deviceorientation',onOrientation,true);
   window.removeEventListener('deviceorientationabsolute',onOrientation,true);
+  sensorPriority=0;lastHeading=null;lastPitch=null;lastSensorAt=0;sensorReady=false;sensorFresh=false;orientationMode='none';
   window.addEventListener('deviceorientation',onOrientation,true);
   window.addEventListener('deviceorientationabsolute',onOrientation,true);
   screenAngle=screenDeg();
@@ -198,9 +202,17 @@ $('start').addEventListener('click',()=>{
 });
 $('fire').addEventListener('click',()=>{
  if(!playing)return;
+ const cx=window.innerWidth/2,cy=window.innerHeight/2;
  let best=null,bestD=Infinity;
- for(const t of targets){const dx=wrap(t.bearing-viewYaw),dy=t.elevation-viewPitch,d=Math.hypot(dx,dy);if(Math.abs(dx)<=tolerance&&Math.abs(dy)<=tolerance&&d<bestD){best=t;bestD=d}}
- if(best)scoreHit(best);else msg('هدف داخل محدوده نشانه‌گیر نیست.');
+ for(const t of targets){
+  if(t.el.hidden)continue;
+  const r=t.el.getBoundingClientRect();
+  const dx=r.left+r.width/2-cx,dy=r.top+r.height/2-cy;
+  const reach=24+Math.min(r.width,r.height)*.5;
+  const d=Math.hypot(dx,dy);
+  if(d<=reach&&d<bestD){best=t;bestD=d}
+ }
+ if(best)scoreHit(best);else msg('نشانه‌گیر را روی هدف قرار بده و دوباره شلیک کن.');
 });
 $('stop').addEventListener('click',stopGame);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)stopGame()});
