@@ -105,7 +105,7 @@ function onOrientation(e){
   lastPitch+=(v.pitch-lastPitch)*.28;
  }
  lastSensorAt=now;sensorFresh=true;
- if(!sensorReady){sensorReady=true;label(v.absolute?'ABS':'REL');$('calibrate').disabled=false}
+ if(!sensorReady){sensorReady=true;baseHeading=lastHeading;basePitch=lastPitch;targetYaw=viewYaw=0;targetPitch=viewPitch=0;label(v.absolute?'ABS':'REL');$('calibrate').disabled=false;msg('حسگر داده معتبر فرستاد و کالیبره شد.');}
  const dy=wrap(lastHeading-baseHeading);
  const dp=clamp(lastPitch-basePitch,-80,80);
  targetYaw=dy;targetPitch=dp;
